@@ -1,7 +1,8 @@
 """测试接收区的右键复制、菜单与选区存续。"""
 
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QContextMenuEvent, QTextCursor
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from tests.fixtures.fakes import FakeTransport
 from tests.fixtures.ui_helpers import (
@@ -174,6 +175,61 @@ def test_right_click_copy_shows_status_hint(qtbot: object, monkeypatch: object) 
         tab.status_strip.copy_hint_timer.stop()
         tab.status_strip.copy_hint_timer.timeout.emit()
         assert "已连接" in tab.status_label.text()
+    finally:
+        tab.controller.close(force=True)
+        window.close()
+
+
+def test_split_copy_removes_nul_that_truncates_external_clipboard(qtbot: object) -> None:
+    transport = FakeTransport()
+    window = build_window(qtbot, transport)
+    tab = current_tab(window)
+
+    try:
+        connect_session(qtbot, tab)
+        output = tab.receive_panel.output
+        transport.push_read(b"line one\r\nline two\x00after nul\r\nline three")
+        qtbot.waitUntil(lambda: "after nul" in output.toPlainText(), timeout=2000)
+
+        QApplication.clipboard().clear()
+        output.selectAll()
+        counts: list[int] = []
+        output.copied.connect(counts.append)
+
+        assert output._copy_selection() is True
+
+        text = QApplication.clipboard().text()
+        assert "\x00" not in text
+        assert "after nul" in text
+        assert "line three" in text
+        assert counts == [len(text)]
+    finally:
+        tab.controller.close(force=True)
+        window.close()
+
+
+def test_split_ctrl_c_copy_removes_nul(qtbot: object) -> None:
+    transport = FakeTransport()
+    window = build_window(qtbot, transport)
+    tab = current_tab(window)
+
+    try:
+        connect_session(qtbot, tab)
+        output = tab.receive_panel.output
+        transport.push_read(b"line one\r\nline two\x00after nul\r\nline three")
+        qtbot.waitUntil(lambda: "after nul" in output.toPlainText(), timeout=2000)
+
+        QApplication.clipboard().clear()
+        output.selectAll()
+        output.setFocus()
+        qtbot.waitUntil(output.hasFocus, timeout=2000)
+
+        QTest.keyClick(output, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+
+        text = QApplication.clipboard().text()
+        assert "\x00" not in text
+        assert "after nul" in text
+        assert "line three" in text
     finally:
         tab.controller.close(force=True)
         window.close()

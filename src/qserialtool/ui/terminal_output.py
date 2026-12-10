@@ -5,7 +5,7 @@ import os
 import traceback
 from collections.abc import Callable, Sequence
 
-from PySide6.QtCore import QEvent, QPoint, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QContextMenuEvent,
     QFocusEvent,
@@ -31,6 +31,17 @@ logger = logging.getLogger(__name__)
 
 # 块状光标的闪烁周期（毫秒）；与 Windows 控制台、xterm 默认的 530ms 一致。
 _CURSOR_BLINK_MS = 530
+
+
+def _clipboard_text(selected_text: str) -> str:
+    """把文档选区转成外部剪贴板可安全使用的纯文本。
+
+    Qt 用 U+2029 表示段落分隔；Windows 的 CF_UNICODETEXT 以 NUL 结尾，
+    串口二进制数据里的 NUL 会让记事本等外部程序在首个 NUL 处截断，
+    所以复制时统一转换为 ``\\n`` 并移除 NUL，接收缓冲与日志本身不受影响。
+    """
+    return selected_text.replace("\u2029", "\n").replace("\x00", "")
+
 
 # 纯修饰键不应清空选区或产生发送；Qt 会为按下修饰键单独派发 KeyPress。
 _MODIFIER_KEYS = frozenset(
@@ -436,13 +447,23 @@ class TerminalOutput(QPlainTextEdit):
         cursor.clearSelection()
         self.setTextCursor(cursor)
 
+    def createMimeDataFromSelection(self) -> QMimeData:
+        """复制或拖出时只发布清理后的纯文本，避免 NUL 截断外部剪贴板。"""
+        data = super().createMimeDataFromSelection()
+        # PySide6 对只读控件的选区 MIME 数据是惰性物化的；先读一次 text()
+        # 再 clear()/setText()，否则修改会被忽略并继续发布原始 NUL 文本。
+        _ = data.text()
+        data.clear()
+        data.setText(_clipboard_text(self.textCursor().selectedText()))
+        return data
+
     def _copy_selection(self) -> bool:
         """复制当前选区并通知宿主；没有选区时返回 False。"""
         cursor = self.textCursor()
         if not cursor.hasSelection():
             return False
         self.copy()
-        self.copied.emit(len(cursor.selectedText()))
+        self.copied.emit(len(_clipboard_text(cursor.selectedText())))
         return True
 
     def _build_context_menu(self) -> QMenu:
