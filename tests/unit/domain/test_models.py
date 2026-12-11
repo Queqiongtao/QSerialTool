@@ -9,9 +9,13 @@ import pytest
 from qserialtool.domain import (
     DEFAULT_LINE_ENDING,
     DEFAULT_RECEIVE_BUFFER_BYTES,
+    MAX_QUICK_COMMAND_CHARS,
+    MAX_QUICK_COMMAND_NAME_CHARS,
+    MAX_QUICK_COMMANDS,
     AppConfig,
     ErrorCode,
     LogRecord,
+    QuickCommand,
     SerialConfig,
     SessionPreferences,
     SessionSnapshot,
@@ -300,6 +304,7 @@ def test_app_config_validates_active_session_index() -> None:
         {"window_state": 1},
         {"active_session_index": -1},
         {"sessions": []},
+        {"quick_send_visible": 1},
     ],
 )
 def test_app_config_rejects_invalid_values(overrides: dict[str, object]) -> None:
@@ -340,3 +345,70 @@ def test_app_config_validates_data_font_size() -> None:
     for size in (-1, 7, 29, 16.0, True, "big"):
         with pytest.raises(ValidationError):
             AppConfig(1, "system", None, None, 0, (), data_font_size=size)  # type: ignore[arg-type]
+
+
+def test_quick_command_validates_name_content_and_mode() -> None:
+    assert QuickCommand("重启设备", "AT+RESET").mode == "text"
+    assert QuickCommand("测试帧", "AA 55", "hex").content == "AA 55"
+
+    for name, content, mode in (
+        ("", "AT", "text"),
+        ("   ", "AT", "text"),
+        ("x" * (MAX_QUICK_COMMAND_NAME_CHARS + 1), "AT", "text"),
+        ("重启设备", "", "text"),
+        ("重启设备", "   ", "text"),
+        ("重启设备", "x" * (MAX_QUICK_COMMAND_CHARS + 1), "text"),
+        ("重启设备", "AT", "binary"),
+        ("重启设备", "GG", "hex"),
+        ("重启设备", "  ", "hex"),
+    ):
+        with pytest.raises(ValidationError):
+            QuickCommand(name, content, mode)  # type: ignore[arg-type]
+
+
+def test_app_config_validates_quick_commands() -> None:
+    command = QuickCommand("重启设备", "AT")
+    config = AppConfig(1, "system", None, None, 0, (), quick_commands=(command,))
+    assert config.quick_commands == (command,)
+
+    for value in ([command], ("AT",), None):
+        with pytest.raises(ValidationError):
+            AppConfig(
+                1,
+                "system",
+                None,
+                None,
+                0,
+                (),
+                quick_commands=value,  # type: ignore[arg-type]
+            )
+
+    with pytest.raises(ValidationError):
+        AppConfig(
+            1,
+            "system",
+            None,
+            None,
+            0,
+            (),
+            quick_commands=(QuickCommand("AT", "a"), QuickCommand("at", "b")),
+        )
+
+    with pytest.raises(ValidationError):
+        AppConfig(
+            1,
+            "system",
+            None,
+            None,
+            0,
+            (),
+            quick_commands=tuple(
+                QuickCommand(f"命令-{index}", f"command-{index}")
+                for index in range(MAX_QUICK_COMMANDS + 1)
+            ),
+        )
+
+
+def test_app_config_validates_quick_send_visible() -> None:
+    assert AppConfig(1, "system", None, None, 0, ()).quick_send_visible is False
+    assert AppConfig(1, "system", None, None, 0, (), quick_send_visible=True).quick_send_visible

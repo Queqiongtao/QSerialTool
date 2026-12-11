@@ -13,8 +13,11 @@ from qserialtool.domain import (
     CONFIG_SCHEMA_VERSION,
     DEFAULT_LINE_ENDING,
     DEFAULT_RECEIVE_BUFFER_BYTES,
+    MAX_QUICK_COMMAND_NAME_CHARS,
+    MAX_QUICK_COMMANDS,
     AppConfig,
     ConfigIOError,
+    QuickCommand,
     SerialConfig,
     SessionPreferences,
     ValidationError,
@@ -110,6 +113,7 @@ class JsonConfigStore:
                 continue
         raw_active_index = payload.get("active_session_index", 0)
         active_index = min(max(int(raw_active_index), 0), len(sessions) - 1) if sessions else 0
+        quick_commands = JsonConfigStore._decode_quick_commands(payload.get("quick_commands", []))
         return AppConfig(
             schema_version=SCHEMA_VERSION,
             theme=payload.get("theme", "system"),
@@ -122,7 +126,55 @@ class JsonConfigStore:
             data_font_size=payload.get("data_font_size", 0),
             content_splitter_state=payload.get("content_splitter_state"),
             receive_buffer_bytes=payload.get("receive_buffer_bytes", DEFAULT_RECEIVE_BUFFER_BYTES),
+            quick_commands=quick_commands,
+            quick_send_visible=payload.get("quick_send_visible", False),
         )
+
+    @staticmethod
+    def _decode_quick_commands(payload: Any) -> tuple[QuickCommand, ...]:
+        """解码全局快捷命令；非法条目跳过，旧命令自动补名称。"""
+        if not isinstance(payload, list):
+            return ()
+        commands: list[QuickCommand] = []
+        names: set[str] = set()
+        for index, raw_command in enumerate(payload[:MAX_QUICK_COMMANDS]):
+            if not isinstance(raw_command, dict):
+                continue
+            name = raw_command.get("name")
+            if not isinstance(name, str) or not name.strip():
+                name = JsonConfigStore._fallback_quick_name(raw_command.get("content"), index)
+            name = name.strip()[:MAX_QUICK_COMMAND_NAME_CHARS]
+            unique_name = JsonConfigStore._unique_quick_name(name, names)
+            try:
+                commands.append(
+                    QuickCommand(
+                        name=unique_name,
+                        content=raw_command.get("content"),
+                        mode=raw_command.get("mode", "text"),
+                    )
+                )
+            except (TypeError, ValueError, ValidationError):
+                continue
+            names.add(unique_name.casefold())
+        return tuple(commands)
+
+    @staticmethod
+    def _fallback_quick_name(content: object, index: int) -> str:
+        if isinstance(content, str):
+            preview = " ".join(content.split())
+            if preview:
+                return preview[:MAX_QUICK_COMMAND_NAME_CHARS]
+        return f"快捷命令 {index + 1}"
+
+    @staticmethod
+    def _unique_quick_name(name: str, names: set[str]) -> str:
+        unique_name = name
+        suffix = 2
+        while unique_name.casefold() in names:
+            suffix_text = f" ({suffix})"
+            unique_name = name[: MAX_QUICK_COMMAND_NAME_CHARS - len(suffix_text)] + suffix_text
+            suffix += 1
+        return unique_name
 
     @staticmethod
     def _decode_session(payload: Any) -> SessionPreferences:

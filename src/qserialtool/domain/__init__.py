@@ -28,7 +28,14 @@ from .errors import (
     UserFacingError,
     ValidationError,
 )
-from .models import AppConfig, LogRecord, SerialConfig, SessionPreferences, SessionSnapshot
+from .models import (
+    AppConfig,
+    LogRecord,
+    QuickCommand,
+    SerialConfig,
+    SessionPreferences,
+    SessionSnapshot,
+)
 from .ports import Clock, ConfigStore, LogSink, PortInfo, PortScanner, Transport
 from .state_machine import SessionStateMachine
 from .states import SessionState
@@ -38,6 +45,9 @@ from .types import (
     CONFIG_SCHEMA_VERSION,
     DEFAULT_LINE_ENDING,
     DEFAULT_RECEIVE_BUFFER_BYTES,
+    MAX_QUICK_COMMAND_CHARS,
+    MAX_QUICK_COMMAND_NAME_CHARS,
+    MAX_QUICK_COMMANDS,
     MAX_RECEIVE_BUFFER_BYTES,
     MIN_RECEIVE_BUFFER_BYTES,
     DisplayMode,
@@ -58,6 +68,9 @@ __all__ = [
     "DEFAULT_MAX_BYTES",
     "DEFAULT_MAX_RECORDS",
     "DEFAULT_RECEIVE_BUFFER_BYTES",
+    "MAX_QUICK_COMMANDS",
+    "MAX_QUICK_COMMAND_CHARS",
+    "MAX_QUICK_COMMAND_NAME_CHARS",
     "MAX_RECEIVE_BUFFER_BYTES",
     "MIN_RECEIVE_BUFFER_BYTES",
     "AppConfig",
@@ -86,6 +99,7 @@ __all__ = [
     "PortNotFoundError",
     "PortPermissionError",
     "PortScanner",
+    "QuickCommand",
     "RecordBuffer",
     "SendQueueFullError",
     "SerialConfig",

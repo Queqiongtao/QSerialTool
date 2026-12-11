@@ -102,8 +102,10 @@ def test_main_window_uses_single_row_header(qtbot: object) -> None:
     # 侧栏折叠与终端/分栏按钮移入标签行顶部角落，替换原接收标题行两端的位置。
     assert window.sidebar_toggle_button.parentWidget() is corner
     assert window.view_toggle_button.parentWidget() is corner
+    assert window.quick_send_toggle_button.parentWidget() is corner
     assert window.sidebar_toggle_button.isVisible()
     assert window.view_toggle_button.isVisible()
+    assert window.quick_send_toggle_button.isVisible()
     if window.window_buttons is not None:
         assert window.window_buttons.parentWidget() is corner
         assert window.window_buttons.isVisible()
@@ -158,6 +160,8 @@ def test_top_buttons_disabled_without_sessions(qtbot: object) -> None:
         assert window.tabs.count() == 0
         assert not window.sidebar_toggle_button.isEnabled()
         assert not window.view_toggle_button.isEnabled()
+        # 快捷发送面板是全局的，没有会话时仍可展开管理命令。
+        assert window.quick_send_toggle_button.isEnabled()
 
         window.new_session()
         assert window.sidebar_toggle_button.isEnabled()

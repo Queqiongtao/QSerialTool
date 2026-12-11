@@ -28,6 +28,26 @@ QLabel#emptyState {{
     color: {c.muted};
     background: transparent;
 }}
+/* 右侧快捷发送面板：浅色底、左分隔线、格式徽标和透明滚动区。 */
+QFrame#quickSendPanel {{
+    background: {c.subtle};
+    border-left: 1px solid {c.border};
+}}
+QLabel#quickModeBadge {{
+    color: {c.muted};
+    background: {c.subtle};
+    border: 1px solid {c.border};
+    border-radius: 4px;
+    padding: 0 4px;
+}}
+QLabel#quickSendHint {{
+    color: {c.muted};
+    background: transparent;
+}}
+QWidget#quickSendRows, QScrollArea#quickSendList,
+QScrollArea#quickSendList > QWidget > QWidget {{
+    background: transparent;
+}}
 /* 标签栏右上角“☰”与窗口按钮所在容器。 */
 QWidget#headerTools {{
     background: transparent;

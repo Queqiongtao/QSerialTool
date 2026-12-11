@@ -73,7 +73,7 @@ V1 包含：
 - 文本/HEX 显示和发送。
 - UTF-8、GB18030、ASCII 编码。
 - 时间戳、收发方向区分、显示过滤、暂停、清屏和自动滚动。
-- 发送历史、换行策略和周期发送。
+- 发送历史、换行策略、周期发送和全局快捷发送列表。
 - 可选自动日志、TXT/CSV 手动导出。
 - 系统/浅色/深色主题。
 - 配置持久化、错误提示和安全退出。
@@ -84,7 +84,7 @@ V1 包含：
 - 文件发送和文件分块传输。
 - Modbus、CAN 桥接或其他协议解析。
 - 自定义脚本、宏语言和自动化用例。
-- 自定义快捷指令槽。
+- 快捷命令的模板变量、分组、批量编排和条件执行；当前只提供固定内容的轻量快捷发送列表。
 - 日志回放和时序分析。
 - 实时图表、波形和数据分析。
 - 自动重连和后台抢占串口。
@@ -179,6 +179,7 @@ V1 包含：
 | FR-019 | 单文件构建 | P0 | Windows/Linux 各自生成可启动单文件 |
 | FR-020 | 许可证与文档 | P0 | 包含 README、MIT、第三方声明和版本信息 |
 | FR-021 | 终端视图 | P1 | 每个标签可切换原始 RX 文本流和末尾内联输入；默认逐键发送（按键立即发送、Tab 补全、`Ctrl+A–Z` 等控制键透传、复制粘贴使用终端习惯快捷键），可选行缓冲（设备输出 `#` 后可直接续输，回车发送、上下键历史、多行粘贴逐行发送）；仅设备回显；顶部菜单保留发送设置并持久化输入方式；重启恢复视图模式 |
+| FR-022 | 快捷发送 | P1 | 窗口右侧常驻面板，全部标签共享带名称的快捷命令列表，支持文本/HEX、新增/编辑/删除和直接发送；名称必填、唯一且最多 40 字符，列表只显示名称和格式，内容通过 tooltip 查看；编辑时回填表单并提供保存/取消；标签行顶部按钮控制展开/收起，展开后点击其他区域不自动收起；文本沿用当前换行，HEX 精确发送；最多 50 条；未连接时只允许管理；展开状态和命令随全局配置持久化 |
 
 ### 4.3 非功能需求
 
@@ -360,7 +361,8 @@ QSerialTool/
 | `SessionTab` | 单个串口的完整布局 |
 | `ConnectionPanel` | 端口参数、连接、断开、DTR/RTS |
 | `ReceivePanel` | 文本/HEX、过滤、时间戳、终端行时间戳、暂停、清屏、自动滚动 |
-| `SendPanel` | 编辑器、格式、编码、换行、历史、周期发送 |
+| `SendPanel` | 编辑器、格式、编码、换行、历史、周期发送、快捷发送入口 |
+| `QuickSendPanel` | 窗口右侧常驻的全局快捷命令列表、新增/删除、校验和直接发送 |
 | `LogPanel` | 自动日志设置、打开日志目录、导出 |
 | `HelpWindow` | 内置使用手册窗口：左侧章节目录、右侧正文 |
 | `AboutDialog` | 关于对话框：版本、作者、仓库与第三方声明链接、运行环境和许可证信息 |
@@ -499,6 +501,12 @@ class SessionPreferences:
     terminal_timestamp: bool
 
 @dataclass(frozen=True, slots=True)
+class QuickCommand:
+    name: str
+    content: str
+    mode: Literal["text", "hex"]
+
+@dataclass(frozen=True, slots=True)
 class AppConfig:
     schema_version: int
     theme: Literal["system", "light", "dark"]
@@ -507,6 +515,8 @@ class AppConfig:
     active_session_index: int
     sessions: tuple[SessionPreferences, ...]
     receive_buffer_bytes: int
+    quick_commands: tuple[QuickCommand, ...]
+    quick_send_visible: bool
 ```
 
 ## 8. 会话状态机
@@ -746,6 +756,11 @@ stateDiagram-v2
   "window_state": "base64-or-qt-encoded-state",
   "active_session_index": 0,
   "receive_buffer_bytes": 33554432,
+  "quick_commands": [
+    {"name": "重启设备", "content": "AT+RESET", "mode": "text"},
+    {"name": "测试帧", "content": "AA 55 01", "mode": "hex"}
+  ],
+  "quick_send_visible": false,
   "sessions": [
     {
       "title": "COM3",
@@ -789,11 +804,11 @@ stateDiagram-v2
 - JSON 语法错误、schema 不兼容或字段类型错误时，先备份为 `settings.corrupt.<timestamp>.json`。
 - 单个标签配置无效时只跳过或修复该标签，不丢弃其他有效标签。
 - schema 迁移通过注册表按版本顺序执行，禁止在 UI 中临时补字段。
-- V1 只接受 `schema_version=1`；未来版本必须提供迁移函数。新增可选字段（如 `receive_buffer_bytes`）在缺失时使用默认值迁移，不提升 schema 版本。
+- V1 只接受 `schema_version=1`；未来版本必须提供迁移函数。新增可选字段（如 `receive_buffer_bytes`、`quick_commands`、`quick_send_visible`）在缺失时使用默认值迁移，不提升 schema 版本；`quick_commands` 的非法条目跳过，超过 50 条时截断；旧命令缺少名称时自动用内容预览或“快捷命令 N”补齐，重名追加序号。
 
 ### 13.5 恢复规则
 
-- 恢复标签顺序、标题、参数、显示偏好、视图模式和发送历史。
+- 恢复标签顺序、标题、参数、显示偏好、视图模式、发送历史、全局快捷命令和右侧快捷面板展开状态。
 - 不恢复连接、不重启周期发送、不自动占用端口。
 - 自动日志开关可以恢复；用户再次连接时创建新的带时间戳文件，不追加旧文件。
 - 窗口几何状态异常时回退到默认尺寸，并确保窗口位于可见屏幕范围。
@@ -1088,7 +1103,7 @@ flowchart TB
 V1 只为以下能力保留设计空间，不提前实现完整抽象：
 
 - V2 协议解析：在接收记录之后增加 `FrameParser`，不得侵入 Transport。
-- V2 快捷指令：以命令模板和分组模型接入 SendService。
+- V2 快捷指令：在固定内容快捷列表之上增加命令模板、变量、分组和批量编排，并接入 SendService。
 - V2 文件发送：作为独立 SendJob 接入发送队列，具有进度和限速。
 - V2 日志回放：使用 CSV 作为稳定输入源，新增 ReplayService。
 - V2 脚本：采用受限沙箱接口，禁止直接访问 UI。

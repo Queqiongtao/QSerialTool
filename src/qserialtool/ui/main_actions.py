@@ -69,6 +69,7 @@ class MainActions:
     menu_button: QToolButton
     sidebar_button: QToolButton
     view_button: QToolButton
+    quick_send_button: QToolButton
     window_buttons: WindowButtons | None
     header_tools: QWidget
     theme_menu: QMenu
@@ -163,11 +164,13 @@ def build_main_actions(  # noqa: PLR0913
     menu_button = _build_menu_button(window, main_menu)
     sidebar_button = _build_sidebar_button(window)
     view_button = _build_view_button(window)
+    quick_send_button = _build_quick_send_button(window)
 
     tabs.setDocumentMode(True)
     header_tools = _install_header_tools(
         window,
         session_buttons=(sidebar_button, view_button),
+        quick_send_button=quick_send_button,
         menu_button=menu_button,
         window_buttons=window_buttons,
     )
@@ -181,6 +184,7 @@ def build_main_actions(  # noqa: PLR0913
         menu_button=menu_button,
         sidebar_button=sidebar_button,
         view_button=view_button,
+        quick_send_button=quick_send_button,
         window_buttons=window_buttons,
         header_tools=header_tools,
         theme_menu=theme_menu,
@@ -239,10 +243,24 @@ def _build_view_button(window: QWidget) -> QToolButton:
     return button
 
 
+def _build_quick_send_button(window: QWidget) -> QToolButton:
+    """构造标签行顶部的“快捷发送”面板开关；勾选态表示面板已展开。"""
+    button = QToolButton(window)
+    button.setText("快捷发送")
+    set_action_icon(button, "send-neutral")
+    button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    button.setCheckable(True)
+    button.setAutoRaise(True)
+    button.setFixedHeight(HEADER_BUTTON_SIZE_PX)
+    button.setToolTip("显示或隐藏右侧快捷发送面板")
+    return button
+
+
 def _install_header_tools(
     window: QWidget,
     *,
     session_buttons: tuple[QToolButton, ...],
+    quick_send_button: QToolButton,
     menu_button: QToolButton,
     window_buttons: WindowButtons | None,
 ) -> QWidget:
@@ -256,6 +274,8 @@ def _install_header_tools(
         if index:
             layout.addSpacing(4)
         layout.addWidget(button)
+    layout.addSpacing(4)
+    layout.addWidget(quick_send_button)
     layout.addSpacing(6)
     layout.addWidget(menu_button)
     if window_buttons is not None:

@@ -11,9 +11,11 @@ import pytest
 from qserialtool.domain import (
     DEFAULT_LINE_ENDING,
     DEFAULT_RECEIVE_BUFFER_BYTES,
+    MAX_QUICK_COMMANDS,
     AppConfig,
     LogIOError,
     LogRecord,
+    QuickCommand,
     SerialConfig,
     SessionPreferences,
 )
@@ -63,6 +65,11 @@ def _app_config() -> AppConfig:
         content_splitter_state="splitter-state",
         data_font_size=16,
         receive_buffer_bytes=64 * 1024 * 1024,
+        quick_commands=(
+            QuickCommand("重启设备", "AT+RESET"),
+            QuickCommand("测试帧", "AA 55", "hex"),
+        ),
+        quick_send_visible=True,
     )
 
 
@@ -195,6 +202,90 @@ def test_json_config_defaults_wrap_enabled_for_legacy_files(tmp_path: Path) -> N
 
     assert loaded is not None
     assert loaded.sessions[0].wrap_enabled is True
+
+
+def test_json_config_defaults_quick_commands_for_legacy_files(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    payload = asdict(_app_config())
+    del payload["quick_commands"]
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    store = JsonConfigStore(path)
+
+    loaded = store.load()
+
+    assert loaded is not None
+    assert loaded.quick_commands == ()
+
+
+def test_json_config_defaults_quick_send_visible_for_legacy_files(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    payload = asdict(_app_config())
+    del payload["quick_send_visible"]
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    store = JsonConfigStore(path)
+
+    loaded = store.load()
+
+    assert loaded is not None
+    assert loaded.quick_send_visible is False
+
+
+def test_json_config_migrates_quick_command_names(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    payload = asdict(_app_config())
+    payload["quick_commands"] = [
+        {"content": "AT", "mode": "text"},
+        {"content": "AT", "mode": "text"},
+        {"name": "重启设备", "content": "RESET", "mode": "text"},
+    ]
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    store = JsonConfigStore(path)
+
+    loaded = store.load()
+
+    assert loaded is not None
+    assert [command.name for command in loaded.quick_commands] == [
+        "AT",
+        "AT (2)",
+        "重启设备",
+    ]
+
+
+def test_json_config_skips_invalid_quick_commands(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    payload = asdict(_app_config())
+    payload["quick_commands"] = [
+        {"content": "AT", "mode": "text"},
+        {"content": "", "mode": "text"},
+        {"content": "GG", "mode": "hex"},
+        "broken",
+        {"content": "AA 55", "mode": "hex"},
+    ]
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    store = JsonConfigStore(path)
+
+    loaded = store.load()
+
+    assert loaded is not None
+    assert loaded.quick_commands == (
+        QuickCommand("AT", "AT"),
+        QuickCommand("AA 55", "AA 55", "hex"),
+    )
+
+
+def test_json_config_truncates_quick_commands_to_limit(tmp_path: Path) -> None:
+    path = tmp_path / "settings.json"
+    payload = asdict(_app_config())
+    payload["quick_commands"] = [
+        {"content": f"command-{index}", "mode": "text"} for index in range(MAX_QUICK_COMMANDS + 5)
+    ]
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    store = JsonConfigStore(path)
+
+    loaded = store.load()
+
+    assert loaded is not None
+    assert len(loaded.quick_commands) == MAX_QUICK_COMMANDS
 
 
 def test_csv_log_sink_writes_expected_fields(tmp_path: Path) -> None:

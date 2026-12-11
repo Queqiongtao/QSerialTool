@@ -9,6 +9,7 @@ from PySide6.QtGui import QCloseEvent, QContextMenuEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QHBoxLayout,
     QInputDialog,
     QLineEdit,
     QMainWindow,
@@ -28,6 +29,7 @@ from qserialtool.domain import (
     ConfigStore,
     DomainError,
     PortInfo,
+    QuickCommand,
     SerialConfig,
     SessionPreferences,
     SessionState,
@@ -47,6 +49,7 @@ from qserialtool.ui.main_actions import (
     show_and_raise,
 )
 from qserialtool.ui.qt_bridge import QtSessionBridge
+from qserialtool.ui.quick_send import QuickCommandRegistry, QuickSendPanel
 from qserialtool.ui.session_tab import _SIDEBAR_DEFAULT_WIDTH, SessionTab
 from qserialtool.ui.tab_bar import SessionTabBar
 from qserialtool.ui.theme_manager import apply_theme, resolved_theme
@@ -97,6 +100,14 @@ class MainWindow(QMainWindow):
         self._content_splitter_state = (
             initial_config.content_splitter_state if initial_config else None
         )
+        self._quick_commands = QuickCommandRegistry(
+            initial_config.quick_commands if initial_config is not None else (),
+            self,
+        )
+        self._quick_commands.changed.connect(self._on_quick_commands_changed)
+        self._quick_send_visible = (
+            initial_config.quick_send_visible if initial_config is not None else False
+        )
         self._help_window: HelpWindow | None = None
         self._about_dialog: AboutDialog | None = None
         self._save_timer = QTimer(self)
@@ -109,6 +120,16 @@ class MainWindow(QMainWindow):
         self._shutdown_timer = QTimer(self)
         self._shutdown_timer.setInterval(50)
         self._shutdown_timer.timeout.connect(self._poll_shutdown)
+        self._build_central_area()
+        self.setWindowTitle(f"QSerialTool {__version__}")
+        self.setWindowIcon(app_icon())
+        self._setup_window_chrome()
+        self._build_actions()
+        self._restore_or_create_sessions(initial_config)
+        self._sync_empty_state()
+
+    def _build_central_area(self) -> None:
+        """构造标签内容和右侧快捷发送面板的组合区域。"""
         self.tabs = QTabWidget()
         self.tab_bar = SessionTabBar(self.tabs)
         self.tabs.setTabBar(self.tab_bar)
@@ -118,13 +139,29 @@ class MainWindow(QMainWindow):
         self.tabs.installEventFilter(self)
         self._empty_state = build_empty_state(self.tabs)
         self._empty_state.linkActivated.connect(self._on_empty_state_link)
-        self.setCentralWidget(self.tabs)
-        self.setWindowTitle(f"QSerialTool {__version__}")
-        self.setWindowIcon(app_icon())
-        self._setup_window_chrome()
-        self._build_actions()
-        self._restore_or_create_sessions(initial_config)
-        self._sync_empty_state()
+        self.quick_send_panel: QuickSendPanel | None = None
+        self.central_widget = QWidget(self)
+        self._central_layout = QHBoxLayout(self.central_widget)
+        self._central_layout.setContentsMargins(0, 0, 0, 0)
+        self._central_layout.setSpacing(0)
+        self._central_layout.addWidget(self.tabs, 1)
+        self.setCentralWidget(self.central_widget)
+        if self._quick_send_visible:
+            self._ensure_quick_send_panel()
+
+    def _ensure_quick_send_panel(self) -> QuickSendPanel:
+        """按需创建右侧面板；默认收起时不增加启动和主题切换成本。"""
+        if self.quick_send_panel is None:
+            panel = QuickSendPanel(self._quick_commands, self)
+            panel.send_requested.connect(self._send_quick_command)
+            panel.close_requested.connect(self._hide_quick_send_panel)
+            self._central_layout.addWidget(panel)
+            self.quick_send_panel = panel
+            self._sync_quick_send_state()
+            tab = self.tabs.currentWidget()
+            if isinstance(tab, SessionTab):
+                panel.set_default_mode(tab.send_panel.send_mode)
+        return self.quick_send_panel
 
     def _setup_window_chrome(self) -> None:
         self.resize(1180, 760)
@@ -169,8 +206,10 @@ class MainWindow(QMainWindow):
         self.menu_button = actions.menu_button
         self.sidebar_toggle_button = actions.sidebar_button
         self.view_toggle_button = actions.view_button
+        self.quick_send_toggle_button = actions.quick_send_button
         self.sidebar_toggle_button.toggled.connect(self._on_sidebar_button_toggled)
         self.view_toggle_button.toggled.connect(self._on_view_button_toggled)
+        self.quick_send_toggle_button.toggled.connect(self._on_quick_send_toggled)
         self.tabs.currentChanged.connect(self._on_current_tab_changed)
         self.theme_menu = actions.theme_menu
         self.theme_actions = actions.theme_actions
@@ -360,14 +399,52 @@ class MainWindow(QMainWindow):
         self._schedule_save()
 
     def _on_tab_state_changed(self, tab: SessionTab, state: SessionState) -> None:
-        """会话状态变化后刷新标签栏状态圆点。"""
+        """会话状态变化后刷新标签栏状态圆点和快捷发送可用性。"""
         index = self.tabs.indexOf(tab)
         if index >= 0:
             self.tabs.setTabIcon(index, state_icon(state))
+        if self.tabs.currentWidget() is tab:
+            self._sync_quick_send_state()
 
     def _on_current_tab_changed(self, _index: int) -> None:
-        """切换标签后让顶部按钮反映新标签的侧栏与视图状态。"""
+        """切换标签后让顶部按钮反映新标签的侧栏、视图和连接状态。"""
         self._sync_header_buttons()
+        tab = self.tabs.currentWidget()
+        if isinstance(tab, SessionTab) and self.quick_send_panel is not None:
+            self.quick_send_panel.set_default_mode(tab.send_panel.send_mode)
+
+    def _sync_quick_send_state(self) -> None:
+        """把当前活动标签的连接状态同步到右侧快捷发送面板。"""
+        if self.quick_send_panel is None:
+            return
+        tab = self.tabs.currentWidget()
+        connected = isinstance(tab, SessionTab) and tab.controller.state is SessionState.CONNECTED
+        self.quick_send_panel.set_connected(connected)
+
+    def _on_quick_send_toggled(self, visible: bool) -> None:
+        """顶部“快捷发送”按钮：展开或收起右侧常驻面板。"""
+        self._quick_send_visible = visible
+        if visible:
+            self._ensure_quick_send_panel().show()
+        elif self.quick_send_panel is not None:
+            self.quick_send_panel.hide()
+        self._sync_header_buttons()
+        self._schedule_save()
+
+    def _hide_quick_send_panel(self) -> None:
+        """面板标题栏关闭按钮：收起面板并同步顶部按钮。"""
+        self._quick_send_visible = False
+        if self.quick_send_panel is not None:
+            self.quick_send_panel.hide()
+        self._sync_header_buttons()
+        self._schedule_save()
+
+    def _send_quick_command(self, command: object) -> bool:
+        """把右侧面板的发送请求路由到当前活动标签。"""
+        tab = self.tabs.currentWidget()
+        if not isinstance(tab, SessionTab) or not isinstance(command, QuickCommand):
+            return False
+        return tab.send_panel.send_quick_command(command)
 
     def _on_sidebar_button_toggled(self, collapsed: bool) -> None:
         """顶部“收起设置”按钮：对当前标签显示或隐藏左侧设置面板。"""
@@ -399,6 +476,13 @@ class MainWindow(QMainWindow):
         enabled = isinstance(tab, SessionTab)
         self.sidebar_toggle_button.setEnabled(enabled)
         self.view_toggle_button.setEnabled(enabled)
+        self.quick_send_toggle_button.setEnabled(True)
+        with QSignalBlocker(self.quick_send_toggle_button):
+            self.quick_send_toggle_button.setChecked(self._quick_send_visible)
+        self.quick_send_toggle_button.setToolTip(
+            "隐藏右侧快捷发送面板" if self._quick_send_visible else "显示右侧快捷发送面板"
+        )
+        self._sync_quick_send_state()
         if not isinstance(tab, SessionTab):
             return
         sidebar_visible = tab.sidebar_visible
@@ -525,6 +609,10 @@ class MainWindow(QMainWindow):
                 action.setChecked(True)
                 return
 
+    def _on_quick_commands_changed(self, _commands: object) -> None:
+        """快捷命令变更后安排全局配置保存。"""
+        self._schedule_save()
+
     def _schedule_save(self) -> None:
         if self._config_store is not None:
             self._save_timer.start()
@@ -555,6 +643,8 @@ class MainWindow(QMainWindow):
             content_splitter_state=self._content_splitter_state,
             data_font_size=self._data_font_size,
             receive_buffer_bytes=self._receive_buffer_bytes,
+            quick_commands=self._quick_commands.commands,
+            quick_send_visible=self._quick_send_visible,
         )
         if config == self._last_saved:
             return True

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from .codecs import decode_text, format_hex
+from .codecs import decode_text, format_hex, parse_hex
 from .errors import UserFacingError, ValidationError
 from .states import SessionState
 from .types import (
@@ -12,6 +12,9 @@ from .types import (
     DEFAULT_RECEIVE_BUFFER_BYTES,
     MAX_DATA_FONT_SIZE,
     MAX_PERIODIC_INTERVAL_MS,
+    MAX_QUICK_COMMAND_CHARS,
+    MAX_QUICK_COMMAND_NAME_CHARS,
+    MAX_QUICK_COMMANDS,
     MAX_RECEIVE_BUFFER_BYTES,
     MAX_SEND_HISTORY,
     MAX_SIDEBAR_WIDTH,
@@ -257,6 +260,45 @@ class SessionPreferences:
 
 
 @dataclass(frozen=True, slots=True)
+class QuickCommand:
+    """全局共享的一条快捷发送命令。"""
+
+    name: str
+    content: str
+    mode: DisplayMode = "text"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.name, str):
+            raise ValidationError("快捷命令名称必须是字符串。")
+        if not self.name.strip():
+            raise ValidationError("快捷命令名称不能为空。")
+        if len(self.name) > MAX_QUICK_COMMAND_NAME_CHARS:
+            raise ValidationError(f"快捷命令名称不能超过 {MAX_QUICK_COMMAND_NAME_CHARS} 个字符。")
+        if not isinstance(self.content, str):
+            raise ValidationError("快捷命令内容必须是字符串。")
+        if not self.content.strip():
+            raise ValidationError("快捷命令内容不能为空。")
+        if len(self.content) > MAX_QUICK_COMMAND_CHARS:
+            raise ValidationError(f"快捷命令内容不能超过 {MAX_QUICK_COMMAND_CHARS} 个字符。")
+        if self.mode not in {"text", "hex"}:
+            raise ValidationError("快捷命令格式必须是 text 或 hex。")
+        if self.mode == "hex" and not parse_hex(self.content):
+            raise ValidationError("HEX 快捷命令不能为空。")
+
+
+def _require_quick_commands(value: object) -> None:
+    if not isinstance(value, tuple):
+        raise ValidationError("快捷命令必须是不可变 tuple。")
+    if len(value) > MAX_QUICK_COMMANDS:
+        raise ValidationError(f"快捷命令不能超过 {MAX_QUICK_COMMANDS} 条。")
+    if any(not isinstance(item, QuickCommand) for item in value):
+        raise ValidationError("快捷命令只能包含 QuickCommand。")
+    names = [item.name.casefold() for item in value]
+    if len(set(names)) != len(names):
+        raise ValidationError("快捷命令名称不能重复。")
+
+
+@dataclass(frozen=True, slots=True)
 class AppConfig:
     """应用级配置模型。"""
 
@@ -271,6 +313,8 @@ class AppConfig:
     content_splitter_state: str | None = None
     data_font_size: int = DEFAULT_DATA_FONT_SIZE
     receive_buffer_bytes: int = DEFAULT_RECEIVE_BUFFER_BYTES
+    quick_commands: tuple[QuickCommand, ...] = ()
+    quick_send_visible: bool = False
 
     def __post_init__(self) -> None:
         if type(self.schema_version) is not int or self.schema_version <= 0:
@@ -307,3 +351,5 @@ class AppConfig:
         ):
             raise ValidationError("content_splitter_state 必须是字符串或 None。")
         _require_receive_buffer_bytes(self.receive_buffer_bytes)
+        _require_quick_commands(self.quick_commands)
+        _require_bool(self.quick_send_visible, "quick_send_visible")

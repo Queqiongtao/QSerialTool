@@ -21,6 +21,7 @@ from qserialtool.domain import (
     DisplayMode,
     DomainError,
     LineEnding,
+    QuickCommand,
     SessionPreferences,
     SessionState,
     append_line_ending,
@@ -228,6 +229,25 @@ class SendPanel(QWidget):
             return False
         if remember and content:
             self._remember_history(content)
+        return True
+
+    def send_quick_command(self, command: object) -> bool:
+        """发送快捷命令：文本沿用当前换行，HEX 按原始字节精确发送。"""
+        if not isinstance(command, QuickCommand) or not self._connected:
+            return False
+        try:
+            if command.mode == "hex":
+                payload = parse_hex(command.content)
+            else:
+                payload = append_line_ending(
+                    encode_text(command.content, self._controller.config.encoding),
+                    self.line_ending,
+                )
+            if payload:
+                self._controller.send(payload)
+        except DomainError as exc:
+            QMessageBox.warning(self, "发送失败", exc.message)
+            return False
         return True
 
     def _send_current(self, *, remember: bool) -> bool:

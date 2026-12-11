@@ -16,6 +16,7 @@ from qserialtool.ui.style_sheet import assets_dir
 _ACTION_ICONS = (
     "pause",
     "play",
+    "edit",
     "eraser",
     "terminal",
     "split",
@@ -26,6 +27,7 @@ _ACTION_ICONS = (
     "sliders",
     "send",
     "send-disabled",
+    "send-neutral",
     "plug",
     "unplug",
     "unplug-disabled",
@@ -169,6 +171,14 @@ def test_send_button_icon_tracks_connection(qtbot: object, monkeypatch: object) 
 
         connect_session(qtbot, tab)
         assert _button_image(panel.send_button) == _image(svg_icon("send"))
+    finally:
+        window.close()
+
+
+def test_quick_send_toggle_uses_neutral_send_icon(qtbot: object) -> None:
+    window = build_window(qtbot, FakeTransport())
+    try:
+        assert _button_image(window.quick_send_toggle_button) == _image(svg_icon("send-neutral"))
     finally:
         window.close()
 
