@@ -18,6 +18,7 @@ _ACTION_ICONS = (
     "play",
     "edit",
     "eraser",
+    "grip",
     "terminal",
     "split",
     "sidebar",

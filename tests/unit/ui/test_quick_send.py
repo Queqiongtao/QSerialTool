@@ -1,6 +1,7 @@
 """测试右侧快捷发送面板、发送路由和全局状态。"""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QMimeData, QPointF, Qt
+from PySide6.QtGui import QDropEvent
 from tests.fixtures.fakes import FakeClock, FakeTransport
 from tests.fixtures.ui_helpers import (
     RecordingStore,
@@ -13,6 +14,7 @@ from qserialtool.application import SessionManager
 from qserialtool.domain import AppConfig, PortInfo, QuickCommand
 from qserialtool.ui import MainWindow
 from qserialtool.ui.quick_send import QuickSendPanel
+from qserialtool.ui.quick_send_row import QUICK_COMMAND_MIME
 
 
 def _add_command(
@@ -210,6 +212,68 @@ def test_quick_send_panel_deleting_edited_command_cancels_edit(qtbot: object) ->
         assert panel.add_button.text() == "新增"
         assert panel.cancel_button.isVisible() is False
         assert panel.name_edit.text() == ""
+    finally:
+        window.close()
+
+
+def test_quick_send_panel_reorders_commands_and_persists(qtbot: object) -> None:
+    window, store, _transport = _panel_window(qtbot)
+
+    try:
+        panel = _open_panel(qtbot, window)
+        _add_command(qtbot, panel, "一", "AT")
+        _add_command(qtbot, panel, "二", "AT2")
+        _add_command(qtbot, panel, "三", "AT3")
+
+        panel._move_command(0, 3)
+        assert panel.commands == (
+            QuickCommand("二", "AT2"),
+            QuickCommand("三", "AT3"),
+            QuickCommand("一", "AT"),
+        )
+
+        # 真实拖放事件：把末尾的“一”拖到列表顶部。
+        mime = QMimeData()
+        mime.setData(QUICK_COMMAND_MIME, b"2")
+        event = QDropEvent(
+            QPointF(10, 0),
+            Qt.DropAction.MoveAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        panel.command_list.dropEvent(event)
+        assert panel.commands == (
+            QuickCommand("一", "AT"),
+            QuickCommand("二", "AT2"),
+            QuickCommand("三", "AT3"),
+        )
+
+        window._save_timer.stop()
+        window._save_config()
+        assert store.saves[-1].quick_commands == panel.commands
+    finally:
+        window.close()
+
+
+def test_quick_send_editing_follows_reorder(qtbot: object) -> None:
+    window, _store, _transport = _panel_window(qtbot)
+
+    try:
+        panel = _open_panel(qtbot, window)
+        _add_command(qtbot, panel, "一", "AT")
+        _add_command(qtbot, panel, "二", "AT2")
+        _add_command(qtbot, panel, "三", "AT3")
+        qtbot.mouseClick(panel._rows[1].edit_button, Qt.MouseButton.LeftButton)
+        assert panel.name_edit.text() == "二"
+
+        panel._move_command(0, 3)
+        assert panel.name_edit.text() == "二"
+        assert panel._editing_index == 0
+
+        panel.content_edit.setText("AT2-EDIT")
+        qtbot.mouseClick(panel.add_button, Qt.MouseButton.LeftButton)
+        assert panel.commands[0] == QuickCommand("二", "AT2-EDIT")
     finally:
         window.close()
 

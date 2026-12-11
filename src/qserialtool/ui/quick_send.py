@@ -1,8 +1,6 @@
-"""全局快捷命令注册表和窗口右侧常驻快捷发送面板。"""
+"""窗口右侧常驻快捷发送面板。"""
 
-from html import escape
-
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -25,109 +23,13 @@ from qserialtool.domain import (
     ValidationError,
 )
 from qserialtool.ui.icons import set_action_icon
+from qserialtool.ui.quick_send_registry import QuickCommandRegistry
+from qserialtool.ui.quick_send_row import QuickCommandList, QuickCommandRow
 from qserialtool.ui.theme_manager import CONTROL_HEIGHT_PX, data_colors
 
-_ROW_HEIGHT_PX = 34
-_NAME_PREVIEW_CHARS = 14
 _PANEL_WIDTH_PX = 320
 
-
-class QuickCommandRegistry(QObject):
-    """保存全局共享的快捷命令，并在修改时广播给所有快捷发送面板。"""
-
-    changed = Signal(object)
-
-    def __init__(
-        self,
-        commands: tuple[QuickCommand, ...] = (),
-        parent: QObject | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self._commands = tuple(commands)
-
-    @property
-    def commands(self) -> tuple[QuickCommand, ...]:
-        """返回当前快捷命令快照。"""
-        return self._commands
-
-    def replace(self, commands: tuple[QuickCommand, ...]) -> None:
-        """替换整个列表；内容相同时不重复广播。"""
-        normalized = tuple(commands)
-        if normalized == self._commands:
-            return
-        self._commands = normalized
-        self.changed.emit(normalized)
-
-
-class QuickCommandRow(QWidget):
-    """快捷命令列表中的一行：格式、内容预览、发送和删除。"""
-
-    send_requested = Signal(object)
-    edit_requested = Signal(int)
-    delete_requested = Signal(int)
-
-    def __init__(
-        self,
-        command: QuickCommand,
-        index: int,
-        *,
-        connected: bool,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self._command = command
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
-
-        badge = QLabel("HEX" if command.mode == "hex" else "文本", self)
-        badge.setObjectName("quickModeBadge")
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setFixedWidth(38)
-        badge.setFixedHeight(CONTROL_HEIGHT_PX)
-
-        name_preview = command.name.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\n")
-        if len(name_preview) > _NAME_PREVIEW_CHARS:
-            name_preview = name_preview[:_NAME_PREVIEW_CHARS] + "…"
-        self.name_label = QLabel(name_preview, self)
-        self.name_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.name_label.setToolTip(escape(f"名称：{command.name}\n内容：{command.content}"))
-        name_font = self.name_label.font()
-        name_font.setBold(True)
-        self.name_label.setFont(name_font)
-        self.name_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-
-        self.edit_button = QToolButton(self)
-        set_action_icon(self.edit_button, "edit")
-        self.edit_button.setToolTip("编辑该快捷命令")
-        self.edit_button.setAccessibleName("编辑快捷命令")
-        self.edit_button.setFixedSize(24, CONTROL_HEIGHT_PX)
-        self.edit_button.clicked.connect(lambda: self.edit_requested.emit(index))
-        self.send_button = QPushButton("发送", self)
-        set_action_icon(self.send_button, "send-neutral")
-        self.send_button.setFixedHeight(CONTROL_HEIGHT_PX)
-        self.send_button.clicked.connect(lambda: self.send_requested.emit(self._command))
-        self.delete_button = QToolButton(self)
-        set_action_icon(self.delete_button, "close")
-        self.delete_button.setToolTip("删除该快捷命令")
-        self.delete_button.setAccessibleName("删除快捷命令")
-        self.delete_button.setFixedSize(24, CONTROL_HEIGHT_PX)
-        self.delete_button.clicked.connect(lambda: self.delete_requested.emit(index))
-
-        layout.addWidget(badge)
-        layout.addWidget(self.name_label, 1)
-        layout.addWidget(self.edit_button)
-        layout.addWidget(self.send_button)
-        layout.addWidget(self.delete_button)
-        self.set_connected(connected)
-        self.setFixedHeight(_ROW_HEIGHT_PX)
-
-    def set_connected(self, connected: bool) -> None:
-        """未连接时只允许管理列表，不允许发送。"""
-        self.send_button.setEnabled(connected)
-        self.send_button.setToolTip(
-            "发送该快捷命令" if connected else "串口未连接，无法发送快捷命令。"
-        )
+__all__ = ["QuickCommandRegistry", "QuickSendPanel"]
 
 
 class QuickSendPanel(QFrame):
@@ -148,9 +50,13 @@ class QuickSendPanel(QFrame):
         self._connected = False
         self._editing_index: int | None = None
         self._editing_command: QuickCommand | None = None
+        self._auto_scroll_direction = 0
         self.setObjectName("quickSendPanel")
         self.setFixedWidth(_PANEL_WIDTH_PX)
         self._build_ui()
+        self._auto_scroll_timer = QTimer(self)
+        self._auto_scroll_timer.setInterval(40)
+        self._auto_scroll_timer.timeout.connect(self._auto_scroll_step)
         self._registry.changed.connect(self.set_commands)
         self.set_commands(self._registry.commands)
 
@@ -192,17 +98,15 @@ class QuickSendPanel(QFrame):
         self.empty_label.setObjectName("quickSendHint")
         self.empty_label.setTextFormat(Qt.TextFormat.PlainText)
         self.empty_label.setWordWrap(True)
-        self.rows_container = QWidget(self)
-        self.rows_container.setObjectName("quickSendRows")
-        self.rows_layout = QVBoxLayout(self.rows_container)
-        self.rows_layout.setContentsMargins(0, 0, 0, 0)
-        self.rows_layout.setSpacing(4)
+        self.command_list = QuickCommandList(self._rows, self)
+        self.command_list.command_dropped.connect(self._move_command)
+        self.command_list.auto_scroll_requested.connect(self._set_auto_scroll)
         self.scroll = QScrollArea(self)
         self.scroll.setObjectName("quickSendList")
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.setWidget(self.rows_container)
+        self.scroll.setWidget(self.command_list)
         self.scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def _build_add_form(self) -> None:
@@ -280,6 +184,17 @@ class QuickSendPanel(QFrame):
         """返回当前快捷命令快照。"""
         return self._commands
 
+    def _set_auto_scroll(self, direction: int) -> None:
+        self._auto_scroll_direction = direction
+        if direction and not self._auto_scroll_timer.isActive():
+            self._auto_scroll_timer.start()
+        elif not direction:
+            self._auto_scroll_timer.stop()
+
+    def _auto_scroll_step(self) -> None:
+        bar = self.scroll.verticalScrollBar()
+        bar.setValue(bar.value() + self._auto_scroll_direction * 20)
+
     def _refresh_layout(self) -> None:
         self._clear_rows()
         for index, command in enumerate(self._commands):
@@ -287,14 +202,14 @@ class QuickSendPanel(QFrame):
                 command,
                 index,
                 connected=self._connected,
-                parent=self.rows_container,
+                parent=self.command_list,
             )
             row.send_requested.connect(self.send_requested.emit)
             row.edit_requested.connect(self._start_edit)
             row.delete_requested.connect(self._remove_command)
-            self.rows_layout.addWidget(row)
+            self.command_list.rows_layout.addWidget(row)
             self._rows.append(row)
-        self.rows_layout.addStretch(1)
+        self.command_list.rows_layout.addStretch(1)
         has_commands = bool(self._commands)
         self.empty_label.setVisible(not has_commands)
         self.scroll.setVisible(has_commands)
@@ -305,8 +220,8 @@ class QuickSendPanel(QFrame):
         )
 
     def _clear_rows(self) -> None:
-        while self.rows_layout.count():
-            item = self.rows_layout.takeAt(0)
+        while self.command_list.rows_layout.count():
+            item = self.command_list.rows_layout.takeAt(0)
             widget = item.widget()
             if widget is not None:
                 widget.deleteLater()
@@ -407,6 +322,20 @@ class QuickSendPanel(QFrame):
             self._cancel_edit()
         self._registry.replace(self._commands[:index] + self._commands[index + 1 :])
         self._show_error("")
+
+    def _move_command(self, source: int, target: int) -> None:
+        """把源索引命令移动到目标插入位置，并广播新顺序。"""
+        if not 0 <= source < len(self._commands) or source == target:
+            return
+        commands = list(self._commands)
+        command = commands.pop(source)
+        if target > source:
+            target -= 1
+        target = max(0, min(target, len(commands)))
+        if target == source:
+            return
+        commands.insert(target, command)
+        self._registry.replace(tuple(commands))
 
     def _show_error(self, message: str) -> None:
         self.error_label.setText(message)
