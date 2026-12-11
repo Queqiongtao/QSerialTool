@@ -77,28 +77,35 @@ Linux 环境使用 `./.venv/bin/python -m qserialtool`。
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-## 构建单文件
+## 构建发布产物
 
-Windows（双击 `scripts\build.bat`，或在终端执行）：
+Windows 单文件（适合分发，启动时解压到临时目录）：
 
 ```powershell
 .\scripts\build.bat
 ```
 
-也可以直接调用底层脚本：
+Windows 便携目录版（适合本机使用，启动不解压）：
+
+```powershell
+.\scripts\build-portable.bat
+```
+
+也可以直接调用底层 PowerShell 脚本；便携版加 `-SkipChecks` 可跳过文档、Ruff 和测试后快速重建：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-portable.ps1 -SkipChecks
 ```
 
-Linux：
+Linux 单文件：
 
 ```bash
 chmod +x scripts/build.sh
 ./scripts/build.sh
 ```
 
-详细步骤见 `docs/build-and-release.md`，发布检查项见 `docs/release-checklist.md`。
+Windows 产物位于 `dist/QSerialTool.exe`、`dist/QSerialTool-portable/` 和 `dist/QSerialTool-portable.zip`。便携目录版必须整体复制或解压，不能只拿走其中的 exe。详细步骤和启动性能对比见 `docs/build-and-release.md`，发布检查项见 `docs/release-checklist.md`。
 ## 项目文档
 
 - 完整使用手册：`docs/user-guide.md`

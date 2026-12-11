@@ -8,9 +8,18 @@
 - 已在对应平台创建 `.venv` 并安装构建依赖（Linux 步骤见下文「Linux 构建」，
   Windows 可先按 README 安装 `[dev,build]`）。
 
-Windows 和 Linux 必须在对应操作系统上分别构建，不能交叉生成单文件程序。
+Windows 和 Linux 必须在对应操作系统上分别构建，不能交叉生成发布产物。
 
 ## Windows 构建
+
+Windows 提供两种产物：
+
+- 单文件 `dist/QSerialTool.exe`：适合分发，启动时解压到系统临时目录。
+- 便携目录 `dist/QSerialTool-portable/`：适合本机日常使用，启动时不解压，速度接近源码运行。
+
+两种产物共用 `packaging/qserialtool_common.py` 的 Analysis 配置和裁剪规则，功能内容一致。
+
+### 单文件构建
 
 双击 `scripts\build.bat`，或在终端运行：
 
@@ -30,7 +39,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 2. Ruff 格式检查。
 3. Ruff 静态检查。
 4. pytest 全部测试。
-5. PyInstaller 单文件构建。
+5. PyInstaller 单文件构建（`packaging/qserialtool.spec`）。
 6. 生成 SHA-256 校验文件。
 
 产物：
@@ -40,7 +49,66 @@ dist/QSerialTool.exe
 dist/QSerialTool.exe.sha256
 ```
 
-重新构建前请先退出正在运行的本程序：运行中的单文件进程会锁定 `dist/QSerialTool.exe`，PyInstaller 覆盖旧产物时会报 `PermissionError: [WinError 5] 拒绝访问`。
+### 便携目录构建
+
+双击 `scripts\build-portable.bat`，或在终端运行：
+
+```powershell
+.\scripts\build-portable.bat
+```
+
+等价于：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-portable.ps1
+```
+
+脚本默认执行与单文件构建相同的文档同步、Ruff 和 pytest 门禁，然后使用
+`packaging/qserialtool_onedir.spec` 生成目录版，并压缩为 ZIP。频繁重建时可以加
+`-SkipChecks` 跳过检查：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-portable.ps1 -SkipChecks
+```
+
+产物：
+
+```text
+dist/QSerialTool-portable/
+dist/QSerialTool-portable/QSerialTool.exe
+dist/QSerialTool-portable/QSerialTool.exe.sha256
+dist/QSerialTool-portable.zip
+dist/QSerialTool-portable.zip.sha256
+```
+
+便携目录版必须整体复制或解压；`QSerialTool.exe` 依赖同目录 `_internal` 中的
+Python、Qt 和资源文件，单独复制 exe 无法启动。目录版启动不创建 `_MEI*`
+临时解包目录，也不会在退出后残留临时文件。
+
+重新构建前请先退出正在运行的本程序：运行中的进程会锁定 `dist/QSerialTool.exe`
+或 `dist/QSerialTool-portable/QSerialTool.exe`，PyInstaller 覆盖旧产物时会报
+`PermissionError: [WinError 5] 拒绝访问`。
+
+### 共享裁剪规则
+
+`packaging/qserialtool_common.py` 维护两个 spec 共用的 `datas`、`excludes` 和
+二进制过滤。当前规则：
+
+- 排除未使用的 Qt 模块：Network、Qml、Quick、QuickWidgets、Pdf、VirtualKeyboard、
+  WebEngine、WebChannel、WebSockets、Bluetooth、Nfc、Positioning、Location、
+  SerialPort（应用使用 pyserial）、Multimedia、Charts、DataVisualization、3D、
+  OpenGL、Sql、Xml、Test、DBus、Help、UiTools、PrintSupport。
+- 排除未使用的工具和标准库：`tkinter`、`unittest`、`pip`、`setuptools`、`wheel`、
+  `pytest`、`ruff`、`coverage` 等。
+- 删除 `opengl32sw.dll`、QML/Quick/Pdf/Network/VirtualKeyboard DLL 和
+  `libssl`/`libcrypto`。
+- 平台插件只保留 `qwindows.dll`；图片格式只保留 `qico.dll`；保留 SVG 图标插件、
+  Windows 样式插件、Qt6Core/Gui/Widgets/Svg、MSVC 运行库和 shiboken。
+- Qt 翻译只保留 `qt_zh_CN.qm` 与 `qtbase_zh_CN.qm`，并删除 QML 资源。
+- 单文件开启 Python `optimize=1`，源码不依赖 assert 或 docstring 的运行语义。
+
+未来新增 Qt 模块、图片格式、输入法插件或语言时，需要同步修改公共规则和
+`tests/unit/test_packaging.py`，否则可能在打包产物中缺失功能。
 
 ## Linux 构建
 
@@ -120,7 +188,10 @@ git config core.hooksPath .githooks
 
 ## 运行依赖
 
-Windows 单文件目标机器无需安装 Python。Linux 单文件仍依赖常见图形和系统运行库；若启动时报 Qt 平台插件错误，请根据发行版安装 XCB 相关系统库。
+Windows 单文件和便携目录版目标机器都无需安装 Python。单文件依赖可写的系统
+临时目录和足够磁盘空间；便携目录版依赖完整文件夹和可执行权限。Linux 单文件
+仍依赖常见图形和系统运行库；若启动时报 Qt 平台插件错误，请根据发行版安装
+XCB 相关系统库。
 
 Ubuntu 22.04 默认没有 Qt 6.5 及以上 `xcb` 平台插件所需的 `libxcb-cursor0`，
 未安装时会报“Could not load the Qt platform plugin xcb”。执行以下命令补齐：
@@ -133,12 +204,35 @@ sudo apt-get install -y libxcb-cursor0
 `libdbus-1-3`、`libfontconfig1`、`libglib2.0-0` 等基础图形库存在（CI 工作流
 `.github/workflows/quality.yml` 列出了参考列表）。
 
-## 单文件行为
+## 发布形态与启动性能
 
-- 首次启动会解压到系统临时目录，启动速度慢于普通源码运行。
-- 临时目录不可执行或磁盘空间不足时可能无法启动。
-- 程序不包含自动更新、代码签名和遥测功能。
-- 发布时必须同时提供对应的 SHA-256 校验值。
+两种 Windows 产物的取舍：
+
+| 项目 | 单文件 | 便携目录 |
+|---|---|---|
+| 分发形式 | 一个 exe | 文件夹或 ZIP |
+| 启动解压 | 每次解压到 `%TEMP%\_MEI*` | 不解压 |
+| 解压/占用体积 | 解压约 50.6 MB | 文件夹约 52.8 MB |
+| 本机启动到窗口 | 约 4.4–5.7 秒 | 约 1.0–1.3 秒 |
+| 适合场景 | 发给其他用户 | 本机日常使用 |
+
+以上为本机 Windows 11、Defender 实时保护开启、相同配置多轮连续启动的实测范围。
+裁剪前单文件约 45.0 MB，每次解压约 109 MB，启动约 5.3–7.1 秒；裁剪后单文件约
+23.2 MB（ZIP 便携包约 22.1 MB），解压约 50.6 MB。裁剪减少了磁盘占用和解压
+数据量，但单文件仍受解压与安全扫描影响，启动时间没有数量级改善；新构建的 exe
+首次运行可能因 Defender 扫描明显更慢，后续启动会恢复到正常水平。
+
+便携目录版从 ZIP 新解压后的第一次启动同样会被 Defender 扫描，实测约 6–9 秒；
+第二次起恢复到约 1.0–1.3 秒。
+
+单文件的已知约束：
+
+- 每次启动都会解压，启动速度始终慢于便携目录版。
+- 临时目录不可执行、磁盘空间不足或安全软件拦截时可能无法启动。
+- 强制结束进程可能留下 `_MEI*` 残留目录，需要手动清理。
+
+两种产物都不包含自动更新、代码签名和遥测功能。发布时必须同时提供对应的
+SHA-256 校验值。
 
 ## 图标与样式资源
 
@@ -147,7 +241,7 @@ sudo apt-get install -y libxcb-cursor0
 - `qserialtool.png` / `qserialtool.ico`：窗口图标；Windows 单文件构建会同时把 ICO 写入可执行文件图标，Linux 的 `.desktop` 入口安装也复用该 PNG（见下文「Linux 桌面图标」）。
 - `chevron-*.svg`、`check*.svg`：下拉箭头与勾选标记（含禁用态），由全局 QSS 引用。
 
-这些文件通过 `packaging/qserialtool.spec` 的 `datas` 打进单文件产物（解包路径为 `qserialtool/ui/assets`），并在 `pyproject.toml` 的 `package-data` 中声明，保证源码安装同样可用。修改图标图形后运行 `.\.venv\Scripts\python.exe scripts\generate_icon.py` 重新生成 PNG/ICO，并与脚本一起提交。
+这些文件通过 `packaging/qserialtool_common.py` 的 `DATAS` 打进单文件和便携目录产物（路径为 `qserialtool/ui/assets`），并在 `pyproject.toml` 的 `package-data` 中声明，保证源码安装同样可用。修改图标图形后运行 `.\.venv\Scripts\python.exe scripts\generate_icon.py` 重新生成 PNG/ICO，并与脚本一起提交。
 
 ## Linux 桌面图标
 
@@ -174,12 +268,34 @@ ELF 可执行文件没有内嵌应用图标的标准，PyInstaller 在 Linux 也
 
 ## 当前 Windows 构建记录
 
-2026-10-17 已成功生成并完成本机启动验证：
+2026-12-11 完成单文件裁剪与便携目录双构建，全量 pytest 为 605 passed、17 skipped，
+覆盖率 87.78%。
+
+单文件：
 
 - 文件：`dist/QSerialTool.exe`
-- 大小：44971847 字节
-- SHA-256：`1e7e8a09d7148c9fb220a9760fc81639dbd6aca876da7fbc3684a0133247ee9b`
-- 本机已能直接启动该产物（单文件解包、Qt 插件、窗口渲染与配置读写正常）；并已在未安装 Python 的干净 Windows 环境完成单文件冷启动验收（2026-10-17）。
+- 大小：23188345 字节（约 22.1 MiB）
+- SHA-256：`4c08f463935238a2f64e01ef1b4bfd2b0f1b0b67cff051d9b155ebdcbfc1e1c4`
+- 启动解压约 50.6 MB；相同配置多次启动到窗口约 4.4–5.7 秒。
+- 已验证窗口、深色主题、帮助窗口、10 条快捷命令面板、`COM5` 端口枚举和配置
+  恢复，诊断日志无 ERROR/WARNING。
+
+便携目录：
+
+- 文件夹：`dist/QSerialTool-portable/`，合计 55406398 字节（约 52.8 MiB）
+- ZIP：`dist/QSerialTool-portable.zip`，23139880 字节（约 22.1 MiB）
+- 可执行文件 SHA-256：
+  `967b7b785926b428c0d598e965aeba5f418fb94ff58a064bcccb3b074123d765`
+- ZIP SHA-256：
+  `b67b12992f26b9ae80e7264b3e91853dc3e32e1aefcf90c5f9f2dea7b82e30c3`
+- 相同配置多次启动到窗口约 1.0–1.3 秒；从 ZIP 新解压后的首次启动约 6–9 秒
+  （Defender 扫描新文件），启动前后 `_MEI*` 数量不变。
+- 已验证窗口、深色主题、帮助窗口、快捷发送面板、`COM5` 端口枚举和配置恢复，
+  诊断日志无 ERROR/WARNING。
+
+历史 Windows 单文件记录（2026-10-17）：文件大小 44971847 字节，SHA-256
+`1e7e8a09d7148c9fb220a9760fc81639dbd6aca876da7fbc3684a0133247ee9b`；已在
+未安装 Python 的干净 Windows 环境完成单文件冷启动验收。
 
 ## 当前 Linux 构建记录
 

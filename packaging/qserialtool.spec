@@ -3,38 +3,31 @@
 
 import sys
 
-from pathlib import Path
+sys.path.insert(0, SPECPATH)
 
-project_root = Path(SPECPATH).parent
-source_root = project_root / "src"
+import qserialtool_common as common
+
+icon = (
+    str(common.SOURCE_ROOT / "qserialtool" / "ui" / "assets" / "qserialtool.ico")
+    if sys.platform == "win32"
+    else None
+)
 
 a = Analysis(
-    [str(source_root / "qserialtool" / "__main__.py")],
-    pathex=[str(source_root)],
+    [str(common.SOURCE_ROOT / "qserialtool" / "__main__.py")],
+    pathex=[str(common.SOURCE_ROOT)],
     binaries=[],
-    datas=[
-        (str(project_root / "LICENSE"), "."),
-        (str(project_root / "THIRD_PARTY_NOTICES.md"), "."),
-        (
-            str(source_root / "qserialtool" / "ui" / "assets"),
-            "qserialtool/ui/assets",
-        ),
-    ],
+    datas=common.DATAS,
     hiddenimports=["serial.tools.list_ports"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "pytest_qt", "ruff"],
+    excludes=common.EXCLUDES,
     noarchive=False,
-    optimize=0,
+    optimize=1,
 )
+common.filter_analysis(a)
 pyz = PYZ(a.pure)
-
-icon = (
-    str(source_root / "qserialtool" / "ui" / "assets" / "qserialtool.ico")
-    if sys.platform == "win32"
-    else None
-)
 
 exe = EXE(
     pyz,

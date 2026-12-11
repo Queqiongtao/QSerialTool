@@ -22,7 +22,14 @@
     },
     {
       "name": "build",
-      "sources": ["packaging/**", "scripts/build.ps1", "scripts/build.sh", "scripts/build.bat"],
+      "sources": [
+        "packaging/**",
+        "scripts/build.ps1",
+        "scripts/build.sh",
+        "scripts/build.bat",
+        "scripts/build-portable.ps1",
+        "scripts/build-portable.bat"
+      ],
       "required_any": ["docs/build-and-release.md", "docs/release-checklist.md"]
     },
     {

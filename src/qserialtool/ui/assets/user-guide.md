@@ -24,22 +24,30 @@ Linux：
 ./.venv/bin/python -m qserialtool
 ```
 
-### 1.2 运行单文件版本
+### 1.2 运行发行版本
 
-Windows：
+Windows 便携目录版启动最快，适合日常使用：
+
+```powershell
+.\dist\QSerialTool-portable\QSerialTool.exe
+```
+
+便携版必须保留整个 `QSerialTool-portable` 文件夹，不能只复制 `QSerialTool.exe`；`_internal` 目录包含 Python 和 Qt 运行库。从 ZIP 新解压后第一次启动可能因安全软件扫描而较慢，之后通常约 1 秒。
+
+Windows 单文件版适合分发，启动时会把运行库解压到系统临时目录，因此比便携版慢：
 
 ```powershell
 .\dist\QSerialTool.exe
 ```
 
-Linux：
+Linux 单文件：
 
 ```bash
 chmod +x ./dist/QSerialTool
 ./dist/QSerialTool
 ```
 
-Linux 单文件仍依赖图形和系统库。如果启动时报 Qt `xcb` 平台插件错误，应先安装当前发行版对应的 XCB 运行库。单文件首次启动会解压到系统临时目录，因此启动速度可能慢于源码运行。
+Linux 单文件仍依赖图形和系统库。如果启动时报 Qt `xcb` 平台插件错误，应先安装当前发行版对应的 XCB 运行库。单文件首次启动会解压到系统临时目录，因此启动速度可能慢于源码运行或便携目录版。
 
 Linux 下裸可执行文件在文件管理器中显示为通用图标，这是系统机制。如需在应用菜单或坞站显示 QSerialTool 图标，可执行 `scripts/install-desktop.sh` 安装桌面入口（`--uninstall` 可卸载），裸文件图标不会因此改变；详细说明见 `docs/build-and-release.md` 的「Linux 桌面图标」。
 

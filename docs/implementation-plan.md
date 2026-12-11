@@ -259,11 +259,15 @@ QSerialTool/
 │  ├─ build.bat
 │  ├─ build.ps1
 │  ├─ build.sh
+│  ├─ build-portable.bat
+│  ├─ build-portable.ps1
 │  ├─ check_commit_message.py
 │  ├─ check_docs_sync.py
 │  └─ generate_icon.py
 ├─ packaging/
-│  └─ qserialtool.spec
+│  ├─ qserialtool_common.py
+│  ├─ qserialtool.spec
+│  └─ qserialtool_onedir.spec
 ├─ pyproject.toml
 ├─ README.md
 ├─ LICENSE
@@ -1005,7 +1009,7 @@ flowchart TB
 | Python | 3.10.x–3.13.x | 运行时和构建基线 |
 | PySide6 | `>=6.8,<7`，构建时锁定精确版本 | 桌面 UI |
 | pyserial | 3.5 | 串口访问 |
-| PyInstaller | 6.20.x | 单文件构建 |
+| PyInstaller | 6.20.x | 单文件与便携目录构建 |
 | pytest | `>=8,<10`，构建时锁定 | 测试 |
 | pytest-qt | 与 pytest 兼容的锁定版本 | Qt 测试 |
 | Ruff | 构建时锁定 | 格式与静态检查 |
@@ -1014,10 +1018,12 @@ flowchart TB
 
 ### 18.2 Windows 构建
 
-- 入口为 `scripts/build.bat`（可双击或在终端运行），转调同目录 `build.ps1`，依次执行文档同步检查、Ruff 格式检查、Ruff 静态检查、pytest、PyInstaller 单文件构建，并生成 SHA-256 校验文件。
+- 单文件入口为 `scripts/build.bat`（可双击或在终端运行），转调同目录 `build.ps1`，依次执行文档同步检查、Ruff 格式检查、Ruff 静态检查、pytest、PyInstaller 单文件构建，并生成 SHA-256 校验文件。
+- 便携目录入口为 `scripts/build-portable.bat` 和 `build-portable.ps1`，默认执行相同门禁，使用 `qserialtool_onedir.spec` 生成 `dist/QSerialTool-portable/`，并压缩 ZIP、生成 SHA-256；`-SkipChecks` 可跳过检查快速重建。
+- 两个 spec 共用 `packaging/qserialtool_common.py` 的 Analysis 配置和裁剪规则，排除未使用的 Qt 模块、插件、翻译和标准库。
 - 使用独立虚拟环境。
 - 运行静态检查和自动化测试。
-- 使用 PyInstaller 单文件模式生成 `QSerialTool.exe`。
+- 单文件使用 PyInstaller onefile，便携版使用 onedir/COLLECT。
 - 构建时包含 Qt 必需插件、主题资源和第三方许可证。
 - GUI 子系统构建，不显示控制台窗口。
 - 产物记录版本、构建日期、Python 版本和 SHA-256。
@@ -1031,11 +1037,12 @@ flowchart TB
 - 若目标发行版缺少基础图形库，文档必须列出系统依赖和错误排查方式。
 - 产物记录版本、构建日期、Python 版本和 SHA-256。
 
-### 18.4 单文件限制
+### 18.4 发布形态限制
 
-- 首次启动会将运行文件解压到临时目录，因此比文件夹模式慢。
+- 单文件首次启动会将运行文件解压到临时目录，因此比便携目录版慢。
 - 临时目录无执行权限或磁盘空间不足时可能启动失败，需在文档中给出处理建议。
-- 单文件不能跨操作系统构建，Windows 产物必须在 Windows 构建，Linux 产物必须在 Linux 构建。
+- 便携目录版必须整体分发，不能只复制 `QSerialTool.exe`；缺少 `_internal` 时无法启动。
+- 单文件和便携目录版都不能跨操作系统构建，Windows 产物必须在 Windows 构建，Linux 产物必须在 Linux 构建。
 - V1 不签名、不自动更新；发布说明必须明确来源和校验值。
 
 ## 19. 工程流程与质量门禁
@@ -1058,7 +1065,7 @@ flowchart TB
 - 不存在未处理的 Qt 跨线程访问。
 - 不存在无上限队列或无上限内存结构。
 - 配置损坏恢复测试通过。
-- Windows 和 Linux 单文件冷启动测试通过。
+- Windows 和 Linux 单文件冷启动测试通过；Windows 便携目录版启动测试通过。
 - README、许可证、第三方声明、用户手册、开发指南和文档索引完整。
 - 文档同步 Hook 与 CI 检查通过，变更范围与文档更新一致。
 - 提交信息中文校验（`commit-msg` 钩子与 CI）通过。

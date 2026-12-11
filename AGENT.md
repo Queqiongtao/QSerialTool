@@ -128,11 +128,15 @@ QSerialTool/
 │  ├─ build.bat
 │  ├─ build.ps1
 │  ├─ build.sh
+│  ├─ build-portable.bat
+│  ├─ build-portable.ps1
 │  ├─ check_commit_message.py
 │  ├─ check_docs_sync.py
 │  └─ generate_icon.py
 └─ packaging/
-   └─ qserialtool.spec
+   ├─ qserialtool_common.py
+   ├─ qserialtool.spec
+   └─ qserialtool_onedir.spec
 ```
 
 目录规则：
